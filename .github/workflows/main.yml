@@ -2,8 +2,14 @@
 name: CI
 
 'on':
-  - push
-  - pull_request
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit SHA to test (defaults to the selected workflow ref)'
+        required: false
+        type: string
 
 env:
   GOPROXY: https://proxy.golang.org
@@ -16,14 +22,16 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Set up go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: '1.26.10'
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: git-sync
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Set up go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: git-sync/go.mod
+          cache-dependency-path: git-sync/go.sum
 
       - name: make all-build
         working-directory: git-sync
@@ -32,20 +40,33 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - name: Set up go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: '1.26.10'
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: git-sync
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Set up go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: git-sync/go.mod
+          cache-dependency-path: |
+            git-sync/go.sum
+            git-sync/tools/go.sum
+
+      - name: Prepare Git LFS for end-to-end tests
+        run: |
+          if ! git lfs version; then
+            sudo apt-get update
+            sudo apt-get install --yes git-lfs
+          fi
+          git lfs version
 
       - name: make test
         working-directory: git-sync
         env:
-          SKIP_GITHUB_APP_TEST: true
+          SKIP_GITHUB_APP_TEST: 'true'
           #SKIP_GITHUB_APP_TEST: false
           #TEST_GITHUB_APP_APPLICATION_ID: ${{ secrets.TEST_GITHUB_APP_APPLICATION_ID }}
           #TEST_GITHUB_APP_AUTH_TEST_REPO: ${{ secrets.TEST_GITHUB_APP_AUTH_TEST_REPO }}
@@ -55,17 +76,30 @@ jobs:
         run: |
           make test
 
+      - name: Upload end-to-end test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/git-sync-e2e.*/log.*
+            /tmp/git-sync-e2e.*/runlog
+          if-no-files-found: ignore
+          retention-days: 7
+
   lint:
     runs-on: ubuntu-latest
     steps:
-      - name: Set up go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: '1.26.10'
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: git-sync
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Set up go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: git-sync/go.mod
+          cache-dependency-path: git-sync/go.sum
 
       # We run the github action, even though this is duplicated in `make lint` below.
       # This is because the action gives easier-to-read output than the linter.
